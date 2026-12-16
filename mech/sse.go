@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,11 @@ func RunStream(
 	onKill func(name, raw string, ev *Event),
 	sentCount func() int64,
 ) {
+	// Each stream owns its context; any failure only terminates this attempt
+	// and is retried in the background without affecting other streams.
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -53,13 +59,13 @@ func RunStream(
 
 	backoff := initialBackoff
 	for {
-		if ctx.Err() != nil {
+		if streamCtx.Err() != nil {
 			return
 		}
 
 		log.Printf("[%s] connect %s (verify_tls=%t)", st.Name, st.URL, st.VerifyTLS)
-		opened, err := consumeStream(ctx, client, st, onKill, sentCount)
-		if ctx.Err() != nil {
+		opened, err := consumeStreamSafe(streamCtx, client, st, onKill, sentCount)
+		if streamCtx.Err() != nil {
 			return
 		}
 
@@ -74,7 +80,7 @@ func RunStream(
 
 		timer := time.NewTimer(backoff)
 		select {
-		case <-ctx.Done():
+		case <-streamCtx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
@@ -85,6 +91,22 @@ func RunStream(
 			backoff = maxBackoff
 		}
 	}
+}
+
+func consumeStreamSafe(
+	ctx context.Context,
+	client *http.Client,
+	st Stream,
+	onKill func(name, raw string, ev *Event),
+	sentCount func() int64,
+) (opened bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[%s] stream panic: %v\n%s", st.Name, r, debug.Stack())
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return consumeStream(ctx, client, st, onKill, sentCount)
 }
 
 func consumeStream(

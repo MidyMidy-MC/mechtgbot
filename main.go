@@ -102,6 +102,27 @@ func run(c *cli.Context) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if !dryRun {
+		// Best-effort identity check; never blocks or stops stream subscriptions.
+		go func() {
+			me, err := bot.GetMe(ctx)
+			if err != nil {
+				log.Printf("telegram getMe failed: %v", err)
+				return
+			}
+			name := me.FirstName
+			if me.LastName != "" {
+				name += " " + me.LastName
+			}
+			username := me.Username
+			if username == "" {
+				username = "-"
+			}
+			log.Printf("telegram getMe ok: name=%q username=%s id=%d is_bot=%t",
+				name, username, me.ID, me.IsBot)
+		}()
+	}
+
 	log.Printf("start: chat=%d sarcasms=%d streams=%d", cfg.Telegram.ChatID, len(sarcasms), len(streams))
 	for _, st := range streams {
 		log.Printf("stream %s: %s verify_tls=%t", st.Name, st.URL, st.VerifyTLS)

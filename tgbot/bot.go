@@ -41,6 +41,15 @@ type Bot struct {
 	sent     atomic.Int64
 }
 
+// User is the subset of the Telegram User object returned by getMe.
+type User struct {
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
+}
+
 // New creates a Telegram sender. Token may be empty when DryRun is true.
 func New(opts Options) (*Bot, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -61,6 +70,50 @@ func New(opts Options) (*Bot, error) {
 		dryRun:   opts.DryRun,
 		client:   &http.Client{Transport: transport},
 	}, nil
+}
+
+// GetMe calls the Telegram getMe endpoint and returns the bot identity.
+func (b *Bot) GetMe(ctx context.Context) (*User, error) {
+	if b.token == "" {
+		return nil, fmt.Errorf("bot token is empty")
+	}
+
+	endpoint := fmt.Sprintf("%s/bot%s/getMe", b.apiBase, b.token)
+	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return nil, err
+	}
+
+	var result struct {
+		OK          bool   `json:"ok"`
+		Result      User   `json:"result"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return nil, fmt.Errorf("tg getMe decode: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK || !result.OK {
+		if result.Description != "" {
+			return nil, fmt.Errorf("tg getMe error %d: %s", resp.StatusCode, result.Description)
+		}
+		return nil, fmt.Errorf("tg getMe error %d: %s", resp.StatusCode, truncate(string(respBody), 200))
+	}
+	return &result.Result, nil
 }
 
 // Sent returns the number of messages successfully sent (including dry-run).
