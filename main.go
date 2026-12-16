@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/MidyMidy-MC/mech-notice-bot/config"
 	"github.com/MidyMidy-MC/mech-notice-bot/mech"
@@ -103,24 +104,9 @@ func run(c *cli.Context) error {
 	defer stop()
 
 	if !dryRun {
-		// Best-effort identity check; never blocks or stops stream subscriptions.
-		go func() {
-			me, err := bot.GetMe(ctx)
-			if err != nil {
-				log.Printf("telegram getMe failed: %v", err)
-				return
-			}
-			name := me.FirstName
-			if me.LastName != "" {
-				name += " " + me.LastName
-			}
-			username := me.Username
-			if username == "" {
-				username = "-"
-			}
-			log.Printf("telegram getMe ok: name=%q username=%s id=%d is_bot=%t",
-				name, username, me.ID, me.IsBot)
-		}()
+		if !waitForTelegram(ctx, bot) {
+			return nil
+		}
 	}
 
 	log.Printf("start: chat=%d sarcasms=%d streams=%d", cfg.Telegram.ChatID, len(sarcasms), len(streams))
@@ -131,4 +117,45 @@ func run(c *cli.Context) error {
 	notifier := tgbot.NewNotifier(streams, renderer, bot)
 	notifier.Run(ctx)
 	return nil
+}
+
+// waitForTelegram calls getMe until it succeeds or ctx is cancelled, so SSE
+// streams are not subscribed before the Telegram API is reachable.
+func waitForTelegram(ctx context.Context, bot *tgbot.Bot) bool {
+	backoff := 3 * time.Second
+	const maxBackoff = 60 * time.Second
+
+	for {
+		me, err := bot.GetMe(ctx)
+		if err == nil {
+			name := me.FirstName
+			if me.LastName != "" {
+				name += " " + me.LastName
+			}
+			username := me.Username
+			if username == "" {
+				username = "-"
+			}
+			log.Printf("telegram getMe ok: name=%q username=%s id=%d is_bot=%t",
+				name, username, me.ID, me.IsBot)
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+
+		log.Printf("telegram getMe failed: %v; retry in %ds", err, int(backoff/time.Second))
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
 }
