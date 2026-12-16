@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mech-notice-bot
+  labels:
+    app.kubernetes.io/name: mech-notice-bot
+spec:
+  # 只允许单实例：多副本会重复往群里发同一条击杀消息。
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mech-notice-bot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mech-notice-bot
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mech-notice-bot
+          image: ghcr.io/midymidy-mc/mech-notice-bot:latest
+          imagePullPolicy: Always
+          args:
+            - --config
+            - /etc/mech-notice/config.yaml
+          env:
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mech-notice-bot
+                  key: TELEGRAM_BOT_TOKEN
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mech-notice
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: config
+          configMap:
+            name: mech-notice-config

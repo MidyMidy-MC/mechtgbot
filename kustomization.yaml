@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# 如需固定命名空间可取消注释。
+# namespace: mech
+
+resources:
+  - deploy/deployment.yaml
+
+configMapGenerator:
+  - name: mech-notice-config
+    files:
+      - config.yaml
+      - sarcasm.yaml
+
+images:
+  - name: ghcr.io/midymidy-mc/mech-notice-bot
+    newTag: latest

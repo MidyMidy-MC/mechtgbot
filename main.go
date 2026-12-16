@@ -1,0 +1,113 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/MidyMidy-MC/mech-notice-bot/config"
+	"github.com/MidyMidy-MC/mech-notice-bot/mech"
+	"github.com/MidyMidy-MC/mech-notice-bot/tgbot"
+	"github.com/urfave/cli/v2"
+)
+
+func main() {
+	app := &cli.App{
+		Name:  "mech-notice-bot",
+		Usage: "Mech kill SSE notifier for Telegram",
+		Flags: []cli.Flag{
+			&cli.StringFlag{
+				Name:    "config",
+				Aliases: []string{"c"},
+				Value:   "config.yaml",
+				Usage:   "config yaml file",
+			},
+			&cli.BoolFlag{
+				Name:  "once-test",
+				Usage: "send a test message and exit",
+			},
+			&cli.BoolFlag{
+				Name:  "dry-run",
+				Usage: "log messages without sending to Telegram",
+			},
+		},
+		Action: run,
+	}
+
+	if err := app.Run(os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(c *cli.Context) error {
+	configPath := c.String("config")
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
+
+	sarcasmPath := config.ResolvePath(configPath, cfg.SarcasmFile)
+	sarcasms, err := config.LoadSarcasms(sarcasmPath)
+	if err != nil {
+		return err
+	}
+
+	dryRun := c.Bool("dry-run")
+	token := ""
+	if dryRun {
+		token = os.Getenv(cfg.Telegram.TokenEnv)
+	} else {
+		token, err = config.LoadToken(cfg.Telegram.TokenEnv)
+		if err != nil {
+			return err
+		}
+	}
+
+	renderer := mech.NewRenderer(cfg.Units, cfg.Weapons, sarcasms)
+	bot, err := tgbot.New(tgbot.Options{
+		Token:    token,
+		ChatID:   cfg.Telegram.ChatID,
+		APIBase:  cfg.Telegram.APIBase,
+		Proxy:    cfg.Telegram.Proxy,
+		Retry:    cfg.Telegram.Retry,
+		Interval: cfg.Telegram.SendInterval(),
+		DryRun:   dryRun,
+	})
+	if err != nil {
+		return err
+	}
+
+	if c.Bool("once-test") {
+		text := "🛠 击杀播报器自检：链路 OK，等待战场开火。\n" + renderer.Sarcasm()
+		if bot.Send(context.Background(), text) {
+			fmt.Println("test send ok")
+		} else {
+			fmt.Println("test send FAILED")
+		}
+		return nil
+	}
+
+	streams := make([]mech.Stream, 0, len(cfg.Streams))
+	for _, s := range cfg.Streams {
+		streams = append(streams, mech.Stream{
+			Name:      s.Name,
+			URL:       s.URL,
+			VerifyTLS: s.TLSVerify(),
+		})
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	log.Printf("start: chat=%d sarcasms=%d streams=%d", cfg.Telegram.ChatID, len(sarcasms), len(streams))
+	for _, st := range streams {
+		log.Printf("stream %s: %s verify_tls=%t", st.Name, st.URL, st.VerifyTLS)
+	}
+
+	notifier := tgbot.NewNotifier(streams, renderer, bot)
+	notifier.Run(ctx)
+	return nil
+}

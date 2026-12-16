@@ -1,0 +1,9 @@
+.direnv
+.git
+.github
+/mech-notice-bot
+/config.yaml
+/sarcasm.yaml
+/notifier.out
+/kills.log
+/*.pid

@@ -1,0 +1,20 @@
+telegram:
+  api_base: "https://tgapi.wetofu.me"
+  chat_id: -1001067573593
+  token_env: "TELEGRAM_BOT_TOKEN"
+  proxy: ""
+  retry: 3
+  send_interval_seconds: 1.2
+
+sarcasm_file: "sarcasm.yaml"
+
+streams:
+  - name: nic
+    url: "https://mech.flake.run/events/kills"
+    verify_tls: true
+  - name: SenseT
+    url: "http://mech-battle-backend.mech:8010/events/kills"
+    verify_tls: false
+
+units: {}
+weapons: {}

@@ -1,0 +1,6 @@
+.direnv
+/mech-notice-bot
+/notifier.out
+/*.pid
+/kill_notifier.py
+/*.log
